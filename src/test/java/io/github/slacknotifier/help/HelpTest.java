@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -121,7 +123,40 @@ class HelpTest {
         assertEquals(List.of("name", "value", "description", "default"), fieldNames(timeout));
 
         JsonNode whoami = objectMapper.readTree(Help.helpAsJson(Help.findCommand("whoami").orElseThrow()));
-        assertFalse(whoami.has("notes"));
+        assertTrue(whoami.path("notes").isArray());
+        assertTrue(whoami.path("notes").get(0).asText().contains("stdout is empty"));
+    }
+
+    @Test
+    void exposesBoundedSessionRecoveryAndSafeDiagnosticsForEverySessionCommand() throws Exception {
+        for (String name : List.of("login", "send", "whoami")) {
+            Help.CommandSpec command = Help.findCommand(name).orElseThrow();
+            JsonNode json = objectMapper.readTree(Help.helpAsJson(command));
+            Map<String, String> errors = new LinkedHashMap<>();
+            json.path("errors").forEach(error ->
+                    errors.put(error.path("condition").asText(), error.path("fix").asText()));
+            for (String code : List.of("dbd_cookie_expired", "dbsc_cookie_invalid")) {
+                String fix = errors.get(code);
+                assertNotNull(fix, name + ": " + code);
+                assertTrue(fix.contains("slack-notifier login --headless --verbose"));
+                assertTrue(fix.contains("at most once"));
+                assertTrue(fix.contains("slack-notifier whoami --json --verbose"));
+                assertTrue(fix.contains("stop and investigate"));
+                assertTrue(Help.renderCommandHelp(command).contains(code));
+            }
+            assertTrue(errors.get("dbd_cookie_expired").contains("no request was sent"));
+            assertTrue(errors.get("HTTP 401, HTTP 403").contains("does not prove token expiry"));
+            assertTrue(errors.get("HTTP 401, HTTP 403").contains("JSON vs HTML"));
+            assertTrue(errors.get("HTTP 401, HTTP 403").contains("VPN/proxy"));
+            assertFalse(errors.get("account_inactive").contains("login --headless"));
+            List<String> noteTexts = new java.util.ArrayList<>();
+            json.path("notes").forEach(note -> noteTexts.add(note.asText()));
+            String notes = String.join("\n", noteTexts);
+            assertTrue(notes.contains("Review hosts and request IDs before sharing"));
+            assertTrue(notes.contains("Do not run logout or delete the browser profile"));
+            assertTrue(notes.contains("source build does not replace an installed jar"));
+            if (name.equals("send")) assertTrue(notes.contains("Never retry a failed send"));
+        }
     }
 
     @Test

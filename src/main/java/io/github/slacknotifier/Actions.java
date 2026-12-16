@@ -54,6 +54,7 @@ final class Actions {
             } else {
                 System.err.println(captured.message());
             }
+            System.err.println(Help.failureHint("login"));
             return 1;
         }
         List<Capture.Workspace> workspaces = captured.workspaces();
@@ -61,6 +62,7 @@ final class Actions {
         if (chosen == null) {
             System.err.println("No signed-in workspace matched \"" + wanted + "\".\n   Found: "
                 + workspaces.stream().map(Capture.Workspace::name).collect(Collectors.joining(", ")));
+            System.err.println(Help.failureHint("login"));
             return 1;
         }
         StoredCredentials credentials = new StoredCredentials(chosen.token(), captured.cookie(),
@@ -163,7 +165,9 @@ final class Actions {
     }
 
     private static int notSignedIn() {
-        System.err.println("Not signed in.\n   To fix: slack-notifier login");
+        System.err.println("Not signed in: no usable stored credentials.\n"
+            + "   To fix: slack-notifier login --verbose\n"
+            + "   Read recovery guidance: slack-notifier help login --json");
         return 1;
     }
 

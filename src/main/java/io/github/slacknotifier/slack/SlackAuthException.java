@@ -12,8 +12,10 @@ public final class SlackAuthException extends RuntimeException {
             + "   "
             + meaningOf(code)
             + "\n"
-            + "   Refresh with: slack-notifier login --headless\n"
-            + "   If that fails, run slack-notifier login and finish signing in.");
+            + ("account_inactive".equals(code)
+                ? "   Ask the user or workspace administrator to restore access; do not keep refreshing the session."
+                : "   If session refresh is authorized, run once: slack-notifier login --headless\n"
+                    + "   If that fails, ask the user to run slack-notifier login and finish signing in."));
     this.code = code;
   }
 

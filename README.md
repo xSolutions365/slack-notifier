@@ -106,9 +106,10 @@ A browser window opens on Slack. Sign in as you normally would and the tokens
 are captured. If you are in several workspaces, the first is used — pass
 `--workspace "Acme Corp"` to pick another.
 
-The profile persists, so **only the first run needs interaction**. After that,
-`slack-notifier login --headless` refreshes the tokens with no window and no
-prompt — useful on a schedule, since browser tokens expire with the web session.
+The profile persists, so later runs can usually use
+`slack-notifier login --headless` with no window or prompt. If Slack requires
+sign-in or MFA again, interactive login is needed. Browser tokens expire with
+the web session.
 
 Login also captures the browser's User-Agent and, when present, the workspace's
 `dbd` cookie. That cookie can expire much sooner than the main Slack session.
@@ -150,6 +151,24 @@ If a headless refresh fails, sign in interactively. Deleting the browser profile
 is unnecessary. A locally recorded `dbd` expiry prevents requests from being
 sent with that expired cookie. The CLI does not refresh automatically or retry
 a message after an authentication rejection.
+
+For agents, use `slack-notifier whoami --json --verbose` as the read-only
+diagnostic probe, not another send. If session refresh is authorized, refresh
+at most once and run the probe again after login succeeds. Verify the intended
+account and workspace; preserve a known workspace with `login --workspace`.
+If verification still fails, stop and investigate rather than looping.
+Never rerun a failed send merely to add verbosity or because login succeeded.
+The CLI only retries writes on HTTP 429, where Slack explicitly rejected them.
+
+Failed `send` and `whoami` commands exit `1` with empty stdout; errors and
+diagnostics are on stderr, not JSON. `Not signed in` means no usable stored
+credentials, including absent, malformed or incompatible configuration.
+Read the command's `errors`/`fix` entries with
+`slack-notifier help whoami --json` (or `help login` / `help send`) for recovery
+instructions. The [agent skill](skills/slack-notifier/SKILL.md) encodes this
+decision flow. Use the same executable when diagnosing and verifying: a source
+build does not replace an installed jar. If `--verbose` is unrecognized, inspect
+the installed command's help and upgrade it explicitly.
 
 ### Send
 
@@ -267,9 +286,9 @@ from `xSolutions365/slack-notifier` in place of `.`.
 Remove a globally installed skill with `npx skills remove -g` followed by
 `slack-notifier`, `tag-release` or `slack-notifier-upstream`.
 
-The `slack-notifier` skill deliberately does not restate the CLI's options or
-errors — it points at `slack-notifier help --json`, so there is one source of
-truth.
+The `slack-notifier` skill provides a safe troubleshooting decision flow and
+points at `slack-notifier help --json` for the complete options and command-specific
+`errors`/`fix` entries. Human and JSON help use the same specification.
 
 ## How the login works
 

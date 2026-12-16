@@ -141,12 +141,12 @@ public final class SlackClient implements SlackApi {
                 + (httpErrorCode == null ? "" : " Slack error: " + httpErrorCode + ".")
                 + ("dbsc_cookie_invalid".equals(httpErrorCode)
                     ? "\n   Slack rejected the device-bound session cookies."
-                        + "\n   Refresh with: slack-notifier login --headless"
-                        + "\n   If that fails, run slack-notifier login and finish signing in."
+                        + "\n   If session refresh is authorized, run once: slack-notifier login --headless"
+                        + "\n   If that fails, ask the user to run slack-notifier login and finish signing in."
                     : response.statusCode() == 401 || response.statusCode() == 403
                     ? "\n   Slack refused the browser session; its cookies may have expired."
-                        + "\n   Refresh with: slack-notifier login --headless"
-                        + "\n   If that fails, run slack-notifier login."
+                        + "\n   If session refresh is authorized, run once: slack-notifier login --headless"
+                        + "\n   If that fails, ask the user to run slack-notifier login."
                         + "\n   Use --verbose for metadata; also check workspace/VPN/proxy access policies."
                     : ""));
       }

@@ -83,4 +83,23 @@ class SkillContractTest {
         assertTrue(skill.contains("Never retry a failed send"));
         assertTrue(skill.contains("slack-notifier help --json"));
     }
+
+    @Test void skillContainsTheSafeRecoveryDecisionsExposedByCliHelp() throws Exception {
+        String skill = Files.readString(Path.of("skills", "slack-notifier", "SKILL.md"));
+        String decisions = skill.lines().filter(line -> line.startsWith("|"))
+            .collect(java.util.stream.Collectors.joining("\n"));
+        JsonNode help = new ObjectMapper().readTree(HelpOutput.json("whoami"));
+        String conditions = String.join("\n", help.path("errors").findValuesAsText("condition"));
+        for (String code : Set.of("Not signed in", "dbd_cookie_expired", "dbsc_cookie_invalid",
+            "token_expired", "account_inactive")) {
+            assertTrue(decisions.contains(code), code);
+            assertTrue(conditions.contains(code), code);
+        }
+        assertTrue(skill.contains("slack-notifier whoami --json --verbose"));
+        assertTrue(skill.contains("slack-notifier login --headless --verbose"));
+        assertTrue(skill.contains("at most once"));
+        assertTrue(skill.contains("If verification still fails, stop"));
+        assertTrue(skill.contains("Do not delete the browser profile or run logout"));
+        assertTrue(skill.contains("A successful refresh does not authorize"));
+    }
 }

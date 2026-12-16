@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.slacknotifier.slack.ConfigStore;
+import io.github.slacknotifier.slack.StoredConfig;
+import io.github.slacknotifier.slack.StoredCredentials;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -11,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -83,6 +87,35 @@ class PackagedCliIT {
         assertEquals(1, result.exit());
         assertEquals("", result.out());
         assertTrue(result.err().contains("Not signed in"));
+        assertTrue(result.err().contains("no usable stored credentials"));
+        assertTrue(result.err().contains("slack-notifier help login --json"));
+    }
+
+    @Test void expiredSessionFailuresProvideReadOnlyRecoveryWithoutRetryingOrLeakingCredentials()
+        throws Exception {
+        new ConfigStore(config).write(new StoredConfig("https://acme.slack.com", "Acme", "T1", "U1",
+            new StoredCredentials("xoxc-test", "xoxd-test", "device-test", 1L, "TestBrowser/1"),
+            Map.of()));
+        for (String[] args : List.of(
+            new String[] {"whoami", "--json", "--verbose"},
+            new String[] {"send", "-c", "C0123456", "-m", "private message", "--json", "--verbose"})) {
+            Result result = run(args);
+            assertEquals(1, result.exit());
+            assertEquals("", result.out());
+            assertTrue(result.err().contains("dbd_cookie_expired"));
+            assertTrue(result.err().contains("no request was sent"));
+            assertTrue(result.err().contains("run once: slack-notifier login --headless"));
+            assertTrue(result.err().contains("slack-notifier whoami --json --verbose"));
+            assertTrue(result.err().contains("slack-notifier help " + args[0] + " --json"));
+            assertFalse(result.err().contains("xoxc-test"));
+            assertFalse(result.err().contains("xoxd-test"));
+            assertFalse(result.err().contains("device-test"));
+            assertFalse(result.err().contains("private message"));
+            if (args[0].equals("send")) {
+                assertTrue(result.err().contains("Never retry a failed send"));
+            }
+        }
+        assertFalse(Files.exists(config.resolve("browser-profile")));
     }
 
     @Test void unknownHelpTopicFails() throws Exception {

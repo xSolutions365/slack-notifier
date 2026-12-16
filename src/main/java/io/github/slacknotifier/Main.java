@@ -1,5 +1,6 @@
 package io.github.slacknotifier;
 
+import io.github.slacknotifier.help.Help;
 import java.util.concurrent.Callable;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
@@ -30,6 +31,11 @@ public final class Main implements Callable<Integer> {
             .setExitCodeExceptionMapper(error -> 1)
             .setExecutionExceptionHandler((error, commandLine, parseResult) -> {
                 commandLine.getErr().println(error.getMessage());
+                if (commandLine.getCommand() instanceof Login
+                    || commandLine.getCommand() instanceof Send
+                    || commandLine.getCommand() instanceof Whoami) {
+                    commandLine.getErr().println(Help.failureHint(commandLine.getCommandName()));
+                }
                 return 1;
             })
             .setParameterExceptionHandler((error, arguments) -> {

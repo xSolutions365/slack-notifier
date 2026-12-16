@@ -135,6 +135,19 @@ class SlackClientTest {
   }
 
   @Test
+  void inactiveAccountRequiresRestoringAccessRatherThanRefreshing() {
+    SlackClient client =
+        client(
+            (uri, form, headers) -> ok("{\"ok\":false,\"error\":\"account_inactive\"}"),
+            ignored -> fail("An inactive account must not be retried"));
+
+    SlackAuthException error = assertThrows(SlackAuthException.class, client::authTest);
+    assertTrue(error.getMessage().contains("workspace administrator"));
+    assertTrue(error.getMessage().contains("restore access"));
+    assertFalse(error.getMessage().contains("slack-notifier login"));
+  }
+
+  @Test
   void doesNotRetryWritesAfterServerOrNetworkErrors() {
     AtomicInteger calls = new AtomicInteger();
     SlackClient serverFailure =
