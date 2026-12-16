@@ -86,6 +86,67 @@ Ensure `$HOME/.local/bin` is on your `PATH`; for example, add
 `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`.
 Open a new terminal and run `slack-notifier --help`.
 
+## Update
+
+There is no background service: each command starts the installed jar, so an
+update takes effect on the next invocation. Commands already running keep the
+jar they started with. Pause scheduled jobs first, so a login, whoami and send
+sequence does not span two versions.
+
+This downloads into a staging directory, verifies the checksum, smoke-tests the
+new jar, and only then keeps the current jar as `slack-notifier.jar.previous`
+and renames the new one into place. If any step fails, the installed jar is
+unchanged.
+
+```bash
+dir="$HOME/.local/share/slack-notifier"
+base="https://github.com/xSolutions365/slack-notifier/releases/latest/download"
+mkdir -p "$dir" &&
+stage="$(mktemp -d "$dir/.update.XXXXXX")" &&
+curl -fL "$base/slack-notifier.jar" -o "$stage/slack-notifier.jar" &&
+curl -fL "$base/checksums.txt" -o "$stage/checksums.txt" &&
+(cd "$stage" && shasum -a 256 -c checksums.txt) &&
+java -jar "$stage/slack-notifier.jar" help --json >/dev/null &&
+{ [ ! -f "$dir/slack-notifier.jar" ] || cp -p "$dir/slack-notifier.jar" "$dir/slack-notifier.jar.previous"; } &&
+mv -f "$stage/checksums.txt" "$dir/checksums.txt" &&
+mv -f "$stage/slack-notifier.jar" "$dir/slack-notifier.jar" &&
+rmdir "$stage"
+```
+
+Stored credentials and the browser profile in `~/.config/slack-notifier` carry
+over; do not log out or delete them to update. Aliases, functions and the
+launcher above already point at this jar. A copy installed elsewhere, or a
+source build, is not updated by this.
+
+Verify the update without sending a message:
+
+```bash
+slack-notifier help --json
+slack-notifier whoami --json --verbose
+```
+
+`help --json` confirms the new jar runs. Do not assume you are still signed in:
+you may be updating because login was failing, or after `logout`. If `whoami`
+reports `Not signed in` or a session error such as `dbsc_cookie_invalid` or
+HTTP 403, sign in again:
+
+- If the browser profile still exists (you have not run `logout`), try
+  `slack-notifier login --headless --timeout 60` once.
+- Otherwise, or if that fails, run `slack-notifier login` and finish signing in
+  in the browser window.
+
+Then run `whoami` again. `account_inactive` or a network error will not be
+fixed by signing in.
+
+To roll back, rename `slack-notifier.jar.previous` back to `slack-notifier.jar`,
+and log in again if the newer version saved credentials the older one cannot
+read.
+
+The agent skill is a separate copy; update it with the scope it was installed
+with, for example `npx skills update slack-notifier -g`. The skill's
+[install and update reference](skills/slack-notifier/references/install-update.md)
+gives agents the same procedure.
+
 ## Usage
 
 ```bash
