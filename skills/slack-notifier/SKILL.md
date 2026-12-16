@@ -1,6 +1,6 @@
 ---
 name: slack-notifier
-description: Post a message or notification to a named Slack channel with the slack-notifier CLI. Use when asked to send or post to Slack, notify #alerts or #general, announce a result, alert a team, or pipe build, test or deploy output into Slack. Also use for login, whoami, logout, troubleshooting authentication or HTTP 403 failures, expired dbd cookies, dbsc_cookie_invalid, and gathering safe verbose diagnostics without duplicate posts or credential disclosure.
+description: Post a message or notification to a named Slack channel with the slack-notifier CLI. Use when asked to send or post to Slack, notify #alerts or #general, announce a result, alert a team, or pipe build, test or deploy output into Slack. Also use for login, whoami, logout, installing or updating slack-notifier, troubleshooting authentication or HTTP 403 failures, expired dbd cookies, dbsc_cookie_invalid, and gathering safe verbose diagnostics without duplicate posts or credential disclosure.
 ---
 
 # slack-notifier
@@ -107,27 +107,19 @@ When a command fails with a Slack error code, look it up in the `errors` array
 for that command — each entry carries a `fix`. For unresolved bugs needing a
 source change, use the repository's `slack-notifier-upstream` maintenance skill.
 
-## If the command is missing
+## If the command is missing, or to update it
 
-With Java 21 or later installed, download the latest release and install a
-launcher:
+Install or update only when the user asks or approves; it changes their tool.
+Follow [references/install-update.md](references/install-update.md) exactly. It:
 
-```bash
-mkdir -p "$HOME/.local/share/slack-notifier" "$HOME/.local/bin" &&
-curl -fL "https://github.com/xSolutions365/slack-notifier/releases/latest/download/slack-notifier.jar" \
-  -o "$HOME/.local/share/slack-notifier/slack-notifier.jar" &&
-curl -fL "https://github.com/xSolutions365/slack-notifier/releases/latest/download/checksums.txt" \
-  -o "$HOME/.local/share/slack-notifier/checksums.txt" &&
-(cd "$HOME/.local/share/slack-notifier" && shasum -a 256 -c checksums.txt) &&
-cat > "$HOME/.local/bin/slack-notifier" <<'EOF' &&
-#!/usr/bin/env bash
-exec java -jar "$HOME/.local/share/slack-notifier/slack-notifier.jar" "$@"
-EOF
-chmod 755 "$HOME/.local/bin/slack-notifier"
-```
+- stages and checksum-verifies the latest release before replacing the jar,
+  keeping `slack-notifier.jar.previous` for rollback;
+- leaves stored credentials and the browser profile untouched;
+- verifies read-only with `slack-notifier whoami --json --verbose`, never a test send;
+- updates the installed skill copy separately.
 
-Confirm `~/.local/bin` is on `PATH` and run `slack-notifier help`. See the
-repository README for checksum verification alternatives and building from source.
+Pause scheduled jobs and let running commands finish first. `Not signed in`
+right after an update usually needs one session recapture; see the reference.
 
 ## Notes
 
