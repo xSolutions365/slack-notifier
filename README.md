@@ -89,9 +89,9 @@ Open a new terminal and run `slack-notifier --help`.
 ## Usage
 
 ```bash
-slack-notifier login [--headless] [--workspace <name>] [--timeout <seconds>]
-slack-notifier send --channel <name> [--message <text>] [--json]
-slack-notifier whoami [--json]
+slack-notifier login [--headless] [--workspace <name>] [--timeout <seconds>] [--verbose]
+slack-notifier send --channel <name> [--message <text>] [--json] [--verbose]
+slack-notifier whoami [--json] [--verbose]
 slack-notifier logout [--keep-browser-session]
 slack-notifier help [<command>] [--json]
 ```
@@ -109,6 +109,40 @@ are captured. If you are in several workspaces, the first is used — pass
 The profile persists, so **only the first run needs interaction**. After that,
 `slack-notifier login --headless` refreshes the tokens with no window and no
 prompt — useful on a schedule, since browser tokens expire with the web session.
+
+### Troubleshooting
+
+Add `-v` or `--verbose` before or after a command:
+
+```bash
+slack-notifier login --verbose
+slack-notifier --verbose whoami
+slack-notifier whoami --json --verbose
+```
+
+Diagnostics go to stderr, leaving stdout and JSON output unchanged. They include
+elapsed time, browser connection/capture stages, credential presence (not values),
+the API host and method, HTTP status, response format, a bounded Slack error
+identifier, Slack request ID when available, and retry delays. Tokens, cookies,
+message contents, raw response bodies and raw exception details are not included
+in diagnostics. Workspace hosts and request IDs may still identify your
+organisation or request; review output before sharing it.
+
+An HTTP 403 from `auth.test` means access was forbidden, not necessarily that
+the tokens expired. Use verbose output to distinguish an HTML response from a
+JSON API response and obtain a Slack request ID. Check that the workspace opens
+in the login browser and that your VPN/proxy and workspace access requirements
+are satisfied. Failed validation does not replace existing stored credentials.
+Do not delete the browser profile just to investigate a 403.
+
+If Slack reports **`dbsc_cookie_invalid`**, it has rejected the device-bound
+session cookies. The current client copies only the `xoxc` token and `d` cookie;
+the session may also require a fresh `dbd` cookie and the browser's User-Agent,
+which this client does not yet capture.
+[Upstream fixed a matching HTTP 403](https://github.com/shaharia-lab/slackcli/pull/559)
+by preserving `dbd`, without moving API requests into a running browser.
+That fix has not yet been implemented or verified in this CLI. Deleting the
+browser profile is unnecessary.
 
 ### Send
 

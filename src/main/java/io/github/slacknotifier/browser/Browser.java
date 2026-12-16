@@ -2,6 +2,7 @@ package io.github.slacknotifier.browser;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.slacknotifier.Diagnostics;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -41,8 +42,11 @@ public final class Browser implements AutoCloseable {
         return session;
     }
 
-    public static Browser launch(Path profile, boolean headless) throws Exception {
+    public static Browser launch(Path profile, boolean headless, Diagnostics diagnostics) throws Exception {
         String binary = System.getenv("SLACK_NOTIFIER_BROWSER");
+        diagnostics.log("Browser executable: "
+            + (binary == null || binary.isEmpty() ? "auto-detected" : "environment override")
+            + "; persistent profile " + (Files.exists(profile) ? "exists" : "will be created") + ".");
         if (binary == null || binary.isEmpty()) {
             binary = CANDIDATES.stream().filter(path -> Files.exists(Path.of(path))).findFirst()
                 .orElseThrow(() -> new IllegalStateException(
@@ -72,6 +76,7 @@ public final class Browser implements AutoCloseable {
         Runtime.getRuntime().addShutdownHook(shutdownHook);
         try {
             int port = waitForPort(profile, process);
+            diagnostics.log("Browser debugging port ready on loopback.");
             HttpRequest request = HttpRequest.newBuilder(URI.create(
                 "http://127.0.0.1:" + port + "/json/version")).timeout(Duration.ofSeconds(15)).build();
             HttpResponse<String> response = HttpClient.newHttpClient().send(
@@ -86,8 +91,11 @@ public final class Browser implements AutoCloseable {
             if (!"ws".equals(ws.getScheme()) || !"127.0.0.1".equals(ws.getHost()) || ws.getPort() != port) {
                 throw new IOException("The browser reported an invalid debugging endpoint.");
             }
-            return new Browser(process, CdpClient.connect(ws), shutdownHook);
+            Browser browser = new Browser(process, CdpClient.connect(ws), shutdownHook);
+            diagnostics.log("Browser DevTools connected.");
+            return browser;
         } catch (Exception e) {
+            diagnostics.failure("Browser startup", e);
             try {
                 terminate(process);
             } finally {

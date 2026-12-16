@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.slacknotifier.Diagnostics;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,12 +63,19 @@ class CaptureTest {
             case "Network.getCookies" -> json("{\"cookies\":[{\"name\":\"d\",\"value\":\"xoxd-test\"}]}");
             default -> throw new AssertionError(method);
         };
-        Capture.Result result = Capture.capture(session, 100, 0, progress::add, ms -> {}, () -> 0);
+        ByteArrayOutputStream log = new ByteArrayOutputStream();
+        Capture.Result result = Capture.capture(session, 100, 0, progress::add, ms -> {}, () -> 0,
+            new Diagnostics(true, new PrintWriter(log)));
         assertTrue(result.ok());
         assertEquals("xoxd-test", result.cookie());
         assertEquals(1, result.workspaces().size());
         assertEquals(2, polls.get());
         assertTrue(progress.getFirst().contains("Waiting"));
+        assertTrue(log.toString().contains("Storage.getCookies failed (IllegalStateException)"));
+        assertTrue(log.toString().contains("Network.getCookies: d session cookie present"));
+        assertFalse(log.toString().contains("xoxc-test"));
+        assertFalse(log.toString().contains("xoxd-test"));
+        assertFalse(log.toString().contains("unsupported"));
     }
 
     @Test void reportsNoCookieAndTimeout() throws Exception {
@@ -75,10 +85,24 @@ class CaptureTest {
             case "Runtime.evaluate" -> json("{\"result\":{\"value\":{\"teams\":{\"T\":{\"url\":\"https://team.slack.com\",\"token\":\"xoxc-test\"}}}}}");
             default -> json("{\"cookies\":[]}");
         };
-        assertEquals("no_cookie", Capture.capture(noCookie, 100, 0, ignored -> {}, ms -> {}, () -> 0).reason());
+        assertEquals("no_cookie", Capture.capture(noCookie, 100, 0, ignored -> {}, ms -> {}, () -> 0,
+            Diagnostics.NONE).reason());
         AtomicLong clock = new AtomicLong();
         Capture.Session none = (method, params, sessionId) -> json("{\"targetInfos\":[]}");
         assertEquals("timeout", Capture.capture(none, 100, 0, ignored -> {}, ms -> {},
-            () -> clock.getAndAdd(40)).reason());
+            () -> clock.getAndAdd(40), Diagnostics.NONE).reason());
+    }
+
+    @Test void diagnosticsOmitBrowserExceptionDetails() throws Exception {
+        ByteArrayOutputStream log = new ByteArrayOutputStream();
+        AtomicLong clock = new AtomicLong();
+        Capture.Session broken = (method, params, sessionId) -> {
+            throw new IllegalStateException("xoxc-secret xoxd-secret https://sso.example/?code=secret");
+        };
+        assertEquals("timeout", Capture.capture(broken, 100, 0, ignored -> {}, ms -> {},
+            () -> clock.getAndAdd(40), new Diagnostics(true, new PrintWriter(log))).reason());
+        assertTrue(log.toString().contains("IllegalStateException"));
+        assertFalse(log.toString().contains("secret"));
+        assertFalse(log.toString().contains("sso.example"));
     }
 }

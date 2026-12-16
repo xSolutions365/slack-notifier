@@ -61,6 +61,23 @@ class PackagedCliIT {
         assertEquals("", result.out());
     }
 
+    @Test void verboseIsInheritedAndDoesNotContaminateJsonOrStartBrowserForHelp() throws Exception {
+        for (String[] args : List.of(
+            new String[] {"--verbose", "send", "-c", "#alerts", "-m", "private message", "--json"},
+            new String[] {"send", "-v", "-c", "#alerts", "-m", "private message", "--json"})) {
+            Result result = run(args);
+            assertEquals(1, result.exit());
+            assertEquals("", result.out());
+            assertTrue(result.err().contains("[verbose +"));
+            assertTrue(result.err().contains("Not signed in"));
+            assertFalse(result.err().contains("private message"));
+        }
+        Result help = run("login", "--verbose", "--help");
+        assertEquals(0, help.exit());
+        assertTrue(help.out().contains("--verbose"));
+        assertEquals("", help.err());
+    }
+
     @Test void failedJsonSendDoesNotWriteToStdout() throws Exception {
         Result result = run("send", "--channel", "#alerts", "--message", "message with spaces", "--json");
         assertEquals(1, result.exit());

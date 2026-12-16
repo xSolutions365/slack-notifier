@@ -24,7 +24,8 @@ final class Actions {
     private static final ObjectMapper JSON = new ObjectMapper();
     private Actions() {}
 
-    static int login(boolean headless, String wanted, String timeoutValue) throws Exception {
+    static int login(boolean headless, String wanted, String timeoutValue, Diagnostics diagnostics)
+        throws Exception {
         double seconds;
         try {
             seconds = Double.parseDouble(timeoutValue);
@@ -37,12 +38,15 @@ final class Actions {
             return 1;
         }
         long timeoutMs = Math.max(1, (long) Math.min(seconds * 1000, Long.MAX_VALUE));
+        diagnostics.log("Login: headless=" + headless + "; timeout=" + timeoutMs
+            + "ms; workspace selector " + (wanted == null ? "absent" : "present") + ".");
         System.err.println(headless ? "Refreshing tokens headlessly…" : "Opening a browser…");
         ConfigStore store = new ConfigStore();
         Capture.Result captured;
-        try (Browser browser = Browser.launch(store.browserProfileDir(), headless)) {
-            captured = Capture.capture(browser.session()::call, timeoutMs, System.err::println);
+        try (Browser browser = Browser.launch(store.browserProfileDir(), headless, diagnostics)) {
+            captured = Capture.capture(browser.session()::call, timeoutMs, System.err::println, diagnostics);
         }
+        diagnostics.log("Browser closed.");
         if (!captured.ok()) {
             if (headless && "timeout".equals(captured.reason())) {
                 System.err.println("Timed out with no visible window.\n"
@@ -60,11 +64,14 @@ final class Actions {
             return 1;
         }
         StoredCredentials credentials = new StoredCredentials(chosen.token(), captured.cookie());
-        JsonNode identity = new SlackClient(chosen.url(), credentials).authTest();
+        diagnostics.log("Captured " + workspaces.size()
+            + " workspace(s); xoxc token present; d cookie present. Validating selected workspace.");
+        JsonNode identity = new SlackClient(chosen.url(), credentials, diagnostics).authTest();
         StoredConfig config = new StoredConfig(chosen.url(), textOr(identity, "team", chosen.name()),
             textOr(identity, "team_id", chosen.id()), textOr(identity, "user_id", chosen.userId()),
             credentials, new LinkedHashMap<>());
         store.write(config);
+        diagnostics.log("Validated credentials saved.");
         System.out.println("Signed in to " + config.getWorkspaceName() + " as "
             + textOr(identity, "user", "unknown") + ".");
         if (workspaces.size() > 1 && (wanted == null || wanted.isEmpty())) {
@@ -76,9 +83,10 @@ final class Actions {
         return 0;
     }
 
-    static int send(String channelInput, String message, boolean json) throws Exception {
+    static int send(String channelInput, String message, boolean json, Diagnostics diagnostics)
+        throws Exception {
         return send(channelInput, message, json, new ConfigStore(),
-            config -> new SlackClient(config.getWorkspaceUrl(), config.getCredentials()),
+            config -> new SlackClient(config.getWorkspaceUrl(), config.getCredentials(), diagnostics),
             System.in, System.console() != null);
     }
 
@@ -122,10 +130,11 @@ final class Actions {
         return 0;
     }
 
-    static int whoami(boolean json) throws Exception {
+    static int whoami(boolean json, Diagnostics diagnostics) throws Exception {
         StoredConfig config = new ConfigStore().read();
         if (config == null) return notSignedIn();
-        JsonNode identity = new SlackClient(config.getWorkspaceUrl(), config.getCredentials()).authTest();
+        JsonNode identity = new SlackClient(config.getWorkspaceUrl(), config.getCredentials(),
+            diagnostics).authTest();
         if (json) {
             ObjectNode output = JSON.createObjectNode().put("status", "ok");
             output.put("workspace_name", config.getWorkspaceName());

@@ -2,6 +2,7 @@ package io.github.slacknotifier.browser;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.slacknotifier.Diagnostics;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -32,21 +33,24 @@ public final class Capture {
         void sleep(long millis) throws InterruptedException;
     }
 
-    public static Result capture(Session session, long timeoutMs, Consumer<String> progress)
+    public static Result capture(Session session, long timeoutMs, Consumer<String> progress,
+        Diagnostics diagnostics)
         throws Exception {
-        return capture(session, timeoutMs, 2_000, progress, Thread::sleep, System::currentTimeMillis);
+        return capture(session, timeoutMs, 2_000, progress, Thread::sleep, System::currentTimeMillis,
+            diagnostics);
     }
 
     public static Result capture(Session session, long timeoutMs, long pollMs,
-        Consumer<String> progress, Sleeper sleeper, LongSupplier clock) throws Exception {
+        Consumer<String> progress, Sleeper sleeper, LongSupplier clock, Diagnostics diagnostics)
+        throws Exception {
         long start = clock.getAsLong();
         long deadline = timeoutMs > Long.MAX_VALUE - start ? Long.MAX_VALUE : start + timeoutMs;
         boolean announced = false;
         while (clock.getAsLong() < deadline) {
-            List<Workspace> workspaces = readWorkspaces(session);
+            List<Workspace> workspaces = readWorkspaces(session, diagnostics);
             if (!workspaces.isEmpty()) {
                 progress.accept("Session detected — reading tokens…");
-                String cookie = readCookie(session);
+                String cookie = readCookie(session, diagnostics);
                 if (cookie == null) {
                     return new Result(null, List.of(), "no_cookie",
                         "Signed-in session found, but the `d` session cookie was not readable.\n" +
@@ -65,9 +69,11 @@ public final class Capture {
             "   Run the command again and sign in, or raise --timeout.");
     }
 
-    private static List<Workspace> readWorkspaces(Session session) throws InterruptedException {
+    private static List<Workspace> readWorkspaces(Session session, Diagnostics diagnostics)
+        throws InterruptedException {
         try {
             JsonNode targets = session.call("Target.getTargets", Map.of(), null).path("targetInfos");
+            diagnostics.log("Browser targets: " + targets.size() + ".");
             for (JsonNode target : targets) {
                 if (!"page".equals(target.path("type").asText()) ||
                     !safeSlackUrl(target.path("url").asText())) continue;
@@ -79,25 +85,28 @@ public final class Capture {
                 JsonNode raw = session.call("Runtime.evaluate", Map.of(
                     "expression", "window.localStorage.getItem('localConfig_v2')",
                     "returnByValue", true), id).path("result").path("value");
-                return extractWorkspaces(raw);
+                List<Workspace> workspaces = extractWorkspaces(raw);
+                diagnostics.log("Slack local storage: " + workspaces.size() + " usable workspace(s).");
+                return workspaces;
             }
         } catch (InterruptedException e) {
             throw e;
-        } catch (Exception ignored) {
-            // Slack may be navigating through an SSO provider.
+        } catch (Exception error) {
+            diagnostics.failure("Reading Slack local storage (page may be navigating)", error);
         }
         return List.of();
     }
 
-    private static String readCookie(Session session) throws InterruptedException {
+    private static String readCookie(Session session, Diagnostics diagnostics) throws InterruptedException {
         for (String method : List.of("Storage.getCookies", "Network.getCookies")) {
             try {
                 String found = extractCookie(session.call(method, Map.of(), null).path("cookies"));
+                diagnostics.log(method + ": d session cookie " + (found == null ? "absent" : "present") + ".");
                 if (found != null) return found;
             } catch (InterruptedException e) {
                 throw e;
-            } catch (Exception ignored) {
-                // Older browser builds may not support Storage.getCookies.
+            } catch (Exception error) {
+                diagnostics.failure(method, error);
             }
         }
         return null;

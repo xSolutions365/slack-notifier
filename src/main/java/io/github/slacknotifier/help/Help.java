@@ -22,6 +22,7 @@ public final class Help {
     public static final List<String> GLOBAL_NOTES = List.of(
             "Exit code is 0 on success and 1 on any failure, so this drops straight into a script.",
             "Human-readable output goes to stdout; progress and errors go to stderr. With --json, stdout carries one JSON object and nothing else.",
+            "Use -v or --verbose before or after a command for diagnostic metadata on stderr. Credentials, message contents and raw responses are omitted.",
             "Token values are never printed, by any command.");
 
     public static final List<EnvironmentEntry> ENVIRONMENT = List.of(
@@ -38,14 +39,15 @@ public final class Help {
                             + "refresh the tokens with no window and no prompt. Browser tokens expire with "
                             + "the web session, so a scheduled headless login keeps a long-lived notifier "
                             + "working. Requires Chrome, Edge, Chromium or Brave.",
-                    PROGRAM + " login [--headless] [--workspace <name>] [--timeout <seconds>]",
+                    PROGRAM + " login [--headless] [--workspace <name>] [--timeout <seconds>] [--verbose]",
                     List.of(
                             new OptionSpec("headless", null, null,
                                     "Sign in with no visible window. Only works once a normal login has signed the profile in.", null, null),
                             new OptionSpec("workspace", null, "<name>",
                                     "Pick a workspace by name, ID or URL when signed into several. Defaults to the first found.", null, null),
                             new OptionSpec("timeout", null, "<seconds>",
-                                    "How long to wait for you to sign in.", "300", null)),
+                                    "How long to wait for you to sign in.", "300", null),
+                            verboseOption()),
                     List.of(
                             PROGRAM + " login",
                             PROGRAM + " login --headless",
@@ -63,7 +65,13 @@ public final class Help {
                                     "Run " + PROGRAM + " login again and sign in, or raise --timeout."),
                             new ErrorSpec(
                                     "Timed out with no visible window (--headless)",
-                                    "Run " + PROGRAM + " login without --headless once, to sign the profile in."))),
+                                    "Run " + PROGRAM + " login without --headless once, to sign the profile in."),
+                            new ErrorSpec(
+                                    "Slack returned HTTP 403 for auth.test",
+                                    "Run " + PROGRAM + " login --verbose. A 403 does not prove token expiry; check workspace access policies and VPN/proxy requirements."),
+                            new ErrorSpec(
+                                    "dbsc_cookie_invalid",
+                                    "Slack rejected device-bound session cookies. The session may also require a fresh dbd cookie and the browser's User-Agent, which this client does not yet capture. Use a client that preserves them, then sign in again. Deleting the browser profile is unnecessary."))),
             new CommandSpec(
                     "send",
                     "Post a message to a channel.",
@@ -71,14 +79,15 @@ public final class Help {
                             + "or a Slack archive link; a name is resolved once and cached, so repeat "
                             + "notifications cost a single API call. With no --message, the message is read "
                             + "from stdin, which is how you pipe build output into a channel.",
-                    PROGRAM + " send --channel <name> [--message <text>] [--json]",
+                    PROGRAM + " send --channel <name> [--message <text>] [--json] [--verbose]",
                     List.of(
                             new OptionSpec("channel", "c", "<name>",
                                     "Channel to post to: a name, a #name, a channel ID, or an archive link.", null, true),
                             new OptionSpec("message", "m", "<text>",
                                     "Message to post. Read from stdin when omitted.", null, null),
                             new OptionSpec("json", null, null,
-                                    "Write the result to stdout as one JSON object.", null, null)),
+                                    "Write the result to stdout as one JSON object.", null, null),
+                            verboseOption()),
                     List.of(
                             PROGRAM + " send --channel \"#alerts\" --message \"Deploy finished\"",
                             PROGRAM + " send -c alerts -m \"Build 42 failed\"",
@@ -110,9 +119,10 @@ public final class Help {
                     "Answers which workspace and user the CLI is acting as, and whether the stored "
                             + "credentials still work. It makes one call to Slack, so there is no offline "
                             + "mode — the check is the point. Use it as a gate in a script before sending.",
-                    PROGRAM + " whoami [--json]",
+                    PROGRAM + " whoami [--json] [--verbose]",
                     List.of(new OptionSpec("json", null, null,
-                            "Write the result to stdout as one JSON object.", null, null)),
+                            "Write the result to stdout as one JSON object.", null, null),
+                            verboseOption()),
                     List.of(PROGRAM + " whoami", PROGRAM + " whoami --json"),
                     orderedMap(
                             "status", "string — \"ok\"; a failed check exits 1 and writes nothing to stdout",
@@ -146,6 +156,11 @@ public final class Help {
             .enable(SerializationFeature.INDENT_OUTPUT);
 
     private Help() {
+    }
+
+    private static OptionSpec verboseOption() {
+        return new OptionSpec("verbose", "v", null,
+                "Write diagnostic metadata to stderr without credentials or payloads.", null, null);
     }
 
     /** Finds a documented command, returning empty when the name is unknown or absent. */

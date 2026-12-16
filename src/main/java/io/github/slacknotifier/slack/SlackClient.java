@@ -2,6 +2,7 @@ package io.github.slacknotifier.slack;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.slacknotifier.Diagnostics;
 import io.github.slacknotifier.browser.Capture;
 import java.io.IOException;
 import java.net.URI;
@@ -35,9 +36,14 @@ public final class SlackClient implements SlackApi {
   private final StoredCredentials credentials;
   private final SlackHttpTransport transport;
   private final SlackSleeper sleeper;
+  private final Diagnostics diagnostics;
 
   public SlackClient(String workspaceUrl, StoredCredentials credentials) {
-    this(workspaceUrl, credentials, SlackClient::httpPost, Thread::sleep);
+    this(workspaceUrl, credentials, Diagnostics.NONE);
+  }
+
+  public SlackClient(String workspaceUrl, StoredCredentials credentials, Diagnostics diagnostics) {
+    this(workspaceUrl, credentials, SlackClient::httpPost, Thread::sleep, diagnostics);
   }
 
   public SlackClient(
@@ -45,6 +51,15 @@ public final class SlackClient implements SlackApi {
       StoredCredentials credentials,
       SlackHttpTransport transport,
       SlackSleeper sleeper) {
+    this(workspaceUrl, credentials, transport, sleeper, Diagnostics.NONE);
+  }
+
+  public SlackClient(
+      String workspaceUrl,
+      StoredCredentials credentials,
+      SlackHttpTransport transport,
+      SlackSleeper sleeper,
+      Diagnostics diagnostics) {
     if (!Capture.safeSlackUrl(workspaceUrl)) {
       throw new IllegalArgumentException("The stored workspace URL is not a valid HTTPS Slack URL.");
     }
@@ -52,6 +67,7 @@ public final class SlackClient implements SlackApi {
     this.credentials = credentials;
     this.transport = transport;
     this.sleeper = sleeper;
+    this.diagnostics = diagnostics;
   }
 
   @Override
@@ -62,6 +78,8 @@ public final class SlackClient implements SlackApi {
 
     for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       SlackHttpResponse response;
+      diagnostics.log("POST " + URI.create(workspaceUrl).getHost() + "/api/" + method
+          + "; attempt " + (attempt + 1) + "/" + (MAX_RETRIES + 1) + ".");
       try {
         Map<String, String> form = new LinkedHashMap<>();
         form.put("token", credentials.xoxc());
@@ -74,19 +92,28 @@ public final class SlackClient implements SlackApi {
                 Map.copyOf(form),
                 Map.of("Cookie", "d=" + encodeURIComponent(credentials.xoxd())));
       } catch (IOException error) {
+        diagnostics.failure("Slack transport", error);
         if (!isRead || attempt == MAX_RETRIES) {
           throw error;
         }
         lastError = error;
-        sleeper.sleep(backoffMillis(attempt));
+        pause(backoffMillis(attempt));
         continue;
       }
 
+      String requestId = response.header("x-slack-req-id");
+      diagnostics.log("HTTP " + response.statusCode() + "; response=" + responseFormat(response)
+          + "; Slack request ID="
+          + (requestId != null && requestId.matches("[a-fA-F0-9-]{1,80}") ? requestId : "unavailable")
+          + ".");
+      String httpErrorCode = response.statusCode() < 200 || response.statusCode() >= 300
+          ? safeErrorCode(response.body()) : null;
+      if (httpErrorCode != null) diagnostics.log("Slack API error: " + httpErrorCode + ".");
       if (response.statusCode() == 429) {
         if (attempt == MAX_RETRIES) {
           throw new IOException("Slack rate-limited " + method + " and did not recover.");
         }
-        sleeper.sleep(retryAfterMillis(response, attempt));
+        pause(retryAfterMillis(response, attempt));
         continue;
       }
 
@@ -96,25 +123,40 @@ public final class SlackClient implements SlackApi {
               "Slack returned HTTP " + response.statusCode() + " for " + method + ".");
         }
         lastError = new IOException("HTTP " + response.statusCode());
-        sleeper.sleep(backoffMillis(attempt));
+        pause(backoffMillis(attempt));
         continue;
       }
 
       if (response.statusCode() < 200 || response.statusCode() >= 300) {
         throw new IOException(
-            "Slack returned HTTP " + response.statusCode() + " for " + method + ".");
+            "Slack returned HTTP " + response.statusCode() + " for " + method + "."
+                + (httpErrorCode == null ? "" : " Slack error: " + httpErrorCode + ".")
+                + ("dbsc_cookie_invalid".equals(httpErrorCode)
+                    ? "\n   Slack rejected the device-bound session cookies."
+                        + "\n   This client currently captures only the token and d cookie."
+                        + "\n   The session may also require a fresh dbd cookie and the browser's User-Agent."
+                        + "\n   Use a client that preserves those values, then sign in again;"
+                        + " deleting the browser profile is unnecessary."
+                    : response.statusCode() == 403
+                    ? "\n   Access was forbidden; this alone does not mean the tokens expired."
+                        + "\n   Re-run with --verbose to inspect response metadata."
+                        + "\n   Check workspace access policies and any VPN/proxy requirements."
+                    : ""));
       }
 
       JsonNode body;
       try {
         body = JSON.readTree(response.body());
       } catch (IOException | RuntimeException error) {
+        diagnostics.failure("Decoding Slack JSON", error);
         throw new IOException("Slack returned an unreadable response for " + method + ".", error);
       }
       if (body != null && body.path("ok").isBoolean() && body.path("ok").booleanValue()) {
+        diagnostics.log("Slack API result: ok.");
         return body;
       }
 
+      diagnostics.log("Slack API result: not ok.");
       String code =
           body != null && body.path("error").isTextual()
               ? body.path("error").asText()
@@ -130,6 +172,32 @@ public final class SlackClient implements SlackApi {
 
   public JsonNode authTest() throws IOException, InterruptedException {
     return request("auth.test", Map.of());
+  }
+
+  private void pause(long millis) throws InterruptedException {
+    diagnostics.log("Retrying after " + millis + "ms.");
+    sleeper.sleep(millis);
+  }
+
+  private static String responseFormat(SlackHttpResponse response) {
+    String type = response.header("content-type");
+    if (type == null) return "unspecified";
+    return switch (type.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT)) {
+      case "application/json" -> "JSON";
+      case "text/html" -> "HTML";
+      case "text/plain" -> "text";
+      default -> "other";
+    };
+  }
+
+  private static String safeErrorCode(String response) {
+    try {
+      JsonNode body = JSON.readTree(response);
+      String code = body == null ? "" : body.path("error").asText();
+      return code.matches("[a-z_]{1,64}") ? code : null;
+    } catch (IOException error) {
+      return null;
+    }
   }
 
   public JsonNode postMessage(String channel, String text) throws IOException, InterruptedException {
