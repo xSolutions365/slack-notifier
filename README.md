@@ -241,7 +241,7 @@ Three guarantees that make this safe to drive unattended:
 - **`--help` never does anything.** `login --help` prints help without opening a
   browser.
 
-### Install the agent skill
+### Install the notifier agent skill
 
 Help only helps an agent that already knows this tool exists. The skill in
 [`skills/slack-notifier`](skills/slack-notifier/SKILL.md) is the part that
@@ -263,28 +263,11 @@ A global install puts the skill in the shared canonical directory
 location. Agents reading the shared directory — GitHub Copilot and Codex among
 them — pick it up from there, so it is available in every project.
 
-The repository also includes a [`tag-release`](skills/tag-release/SKILL.md)
-skill for creating the next numbered release tag from `origin/main`.
-
-For maintenance, use
-[`slack-notifier-upstream`](skills/slack-notifier-upstream/SKILL.md) to trace
-relevant issues, PRs and code in `shaharia-lab/slackcli`, compare them with our
-Java implementation, and adopt focused fixes when requested. For example:
-
-> Use the slack-notifier-upstream skill to investigate this login error and
-> adapt the relevant upstream fix to our Java code.
-
-Install it from a local checkout:
-
-```bash
-npx skills add . --skill slack-notifier-upstream
-```
-
-Add `-g` for a user-wide installation. Once published, it can also be installed
-from `xSolutions365/slack-notifier` in place of `.`.
-
-Remove a globally installed skill with `npx skills remove -g` followed by
-`slack-notifier`, `tag-release` or `slack-notifier-upstream`.
+The repository's [`tag-release`](.github/skills/tag-release/SKILL.md) and
+[`slack-notifier-upstream`](.github/skills/slack-notifier-upstream/SKILL.md)
+skills are Copilot instructions for maintaining this repository. They are
+intended for contributors working in the repo, not for installation by CLI
+users; do not install them with `npx skills add`.
 
 The `slack-notifier` skill provides a safe troubleshooting decision flow and
 points at `slack-notifier help --json` for the complete options and command-specific
