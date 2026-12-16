@@ -14,6 +14,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 public final class Browser implements AutoCloseable {
@@ -31,11 +32,13 @@ public final class Browser implements AutoCloseable {
     private final Process process;
     private final CdpClient session;
     private final Thread shutdownHook;
+    private final Diagnostics diagnostics;
 
-    private Browser(Process process, CdpClient session, Thread shutdownHook) {
+    private Browser(Process process, CdpClient session, Thread shutdownHook, Diagnostics diagnostics) {
         this.process = process;
         this.session = session;
         this.shutdownHook = shutdownHook;
+        this.diagnostics = diagnostics;
     }
 
     public CdpClient session() {
@@ -91,7 +94,7 @@ public final class Browser implements AutoCloseable {
             if (!"ws".equals(ws.getScheme()) || !"127.0.0.1".equals(ws.getHost()) || ws.getPort() != port) {
                 throw new IOException("The browser reported an invalid debugging endpoint.");
             }
-            Browser browser = new Browser(process, CdpClient.connect(ws), shutdownHook);
+            Browser browser = new Browser(process, CdpClient.connect(ws), shutdownHook, diagnostics);
             diagnostics.log("Browser DevTools connected.");
             return browser;
         } catch (Exception e) {
@@ -131,12 +134,30 @@ public final class Browser implements AutoCloseable {
         }
     }
 
+    static void stopGracefully(Process process, Capture.Session session, Diagnostics diagnostics)
+        throws InterruptedException {
+        try {
+            session.call("Browser.close", Map.of(), null);
+            diagnostics.log("Browser acknowledged close; allowing profile writes to finish.");
+            if (process.waitFor(5, TimeUnit.SECONDS)) return;
+            diagnostics.log("Browser exit grace expired; terminating the remaining process.");
+        } catch (InterruptedException error) {
+            throw error;
+        } catch (Exception error) {
+            diagnostics.failure("Requesting browser close", error);
+        }
+        terminate(process);
+    }
+
     @Override public void close() throws InterruptedException {
         try {
-            session.close();
+            stopGracefully(process,
+                (method, params, id) -> session.call(method, params, id, Duration.ofSeconds(5)),
+                diagnostics);
         } finally {
+            session.close();
             try {
-                terminate(process);
+                if (process.isAlive()) terminate(process);
             } finally {
                 Runtime.getRuntime().removeShutdownHook(shutdownHook);
             }

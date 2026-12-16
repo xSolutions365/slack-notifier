@@ -63,7 +63,8 @@ final class Actions {
                 + workspaces.stream().map(Capture.Workspace::name).collect(Collectors.joining(", ")));
             return 1;
         }
-        StoredCredentials credentials = new StoredCredentials(chosen.token(), captured.cookie());
+        StoredCredentials credentials = new StoredCredentials(chosen.token(), captured.cookie(),
+            chosen.dbd(), chosen.dbdExpiresAt(), captured.userAgent());
         diagnostics.log("Captured " + workspaces.size()
             + " workspace(s); xoxc token present; d cookie present. Validating selected workspace.");
         JsonNode identity = new SlackClient(chosen.url(), credentials, diagnostics).authTest();

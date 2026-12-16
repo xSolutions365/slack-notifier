@@ -55,6 +55,7 @@ public final class Help {
                     null,
                     List.of(
                             "The browser runs against its own profile in ~/.config/slack-notifier/browser-profile, not your everyday one: since Chrome 136 the browser refuses remote debugging against the default profile.",
+                            "Captures the browser's User-Agent and any matching dbd cookie. That cookie can be short-lived; use login --headless to refresh it. API calls run directly in Java without opening a browser.",
                             "The browser is closed as soon as capture finishes, and also on Ctrl-C."),
                     List.of(
                             new ErrorSpec(
@@ -68,10 +69,10 @@ public final class Help {
                                     "Run " + PROGRAM + " login without --headless once, to sign the profile in."),
                             new ErrorSpec(
                                     "Slack returned HTTP 403 for auth.test",
-                                    "Run " + PROGRAM + " login --verbose. A 403 does not prove token expiry; check workspace access policies and VPN/proxy requirements."),
+                                    "Refresh with " + PROGRAM + " login --headless. If refused again, run login --verbose and check workspace access policies and VPN/proxy requirements."),
                             new ErrorSpec(
                                     "dbsc_cookie_invalid",
-                                    "Slack rejected device-bound session cookies. The session may also require a fresh dbd cookie and the browser's User-Agent, which this client does not yet capture. Use a client that preserves them, then sign in again. Deleting the browser profile is unnecessary."))),
+                                    "Slack rejected device-bound session cookies. Run " + PROGRAM + " login --headless to capture fresh cookies and the browser's User-Agent. If that fails, sign in interactively. Deleting the browser profile is unnecessary."))),
             new CommandSpec(
                     "send",
                     "Post a message to a channel.",

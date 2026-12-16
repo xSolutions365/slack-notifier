@@ -11,6 +11,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -19,12 +20,13 @@ import java.util.concurrent.ThreadLocalRandom;
 /**
  * Calls Slack using the browser-session credentials for the workspace host.
  *
- * <p>The xoxc token is sent in the POST form body and xoxd is sent as the {@code d} cookie. These
- * credentials are not bearer tokens and must not be sent to slack.com/api.
+ * <p>The xoxc token is sent in the POST form body, with the captured {@code d} and optional
+ * {@code dbd} cookies and the browser's User-Agent. These are not bearer tokens.
  */
 public final class SlackClient implements SlackApi {
   private static final Set<String> AUTH_ERROR_CODES =
-      Set.of("invalid_auth", "token_expired", "token_revoked", "not_authed", "account_inactive");
+      Set.of("invalid_auth", "token_expired", "token_revoked", "not_authed", "account_inactive",
+          "dbsc_cookie_invalid");
   private static final Set<String> READ_METHODS =
       Set.of("auth.test", "conversations.list", "client.userBoot");
   private static final int MAX_RETRIES = 3;
@@ -60,7 +62,7 @@ public final class SlackClient implements SlackApi {
       SlackHttpTransport transport,
       SlackSleeper sleeper,
       Diagnostics diagnostics) {
-    if (!Capture.safeSlackUrl(workspaceUrl)) {
+    if (!Capture.safeWorkspaceUrl(workspaceUrl)) {
       throw new IllegalArgumentException("The stored workspace URL is not a valid HTTPS Slack URL.");
     }
     this.workspaceUrl = workspaceUrl.replaceAll("/+$", "");
@@ -77,6 +79,10 @@ public final class SlackClient implements SlackApi {
     IOException lastError = null;
 
     for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      if (credentials.dbdExpiresAt() != null
+          && credentials.dbdExpiresAt() <= Instant.now().getEpochSecond()) {
+        throw new SlackAuthException("dbd_cookie_expired");
+      }
       SlackHttpResponse response;
       diagnostics.log("POST " + URI.create(workspaceUrl).getHost() + "/api/" + method
           + "; attempt " + (attempt + 1) + "/" + (MAX_RETRIES + 1) + ".");
@@ -90,7 +96,9 @@ public final class SlackClient implements SlackApi {
             transport.post(
                 URI.create(workspaceUrl + "/api/" + method),
                 Map.copyOf(form),
-                Map.of("Cookie", "d=" + encodeURIComponent(credentials.xoxd())));
+                Map.of("Cookie", cookieHeader(),
+                    "Origin", "https://app.slack.com",
+                    "User-Agent", credentials.userAgent()));
       } catch (IOException error) {
         diagnostics.failure("Slack transport", error);
         if (!isRead || attempt == MAX_RETRIES) {
@@ -133,14 +141,13 @@ public final class SlackClient implements SlackApi {
                 + (httpErrorCode == null ? "" : " Slack error: " + httpErrorCode + ".")
                 + ("dbsc_cookie_invalid".equals(httpErrorCode)
                     ? "\n   Slack rejected the device-bound session cookies."
-                        + "\n   This client currently captures only the token and d cookie."
-                        + "\n   The session may also require a fresh dbd cookie and the browser's User-Agent."
-                        + "\n   Use a client that preserves those values, then sign in again;"
-                        + " deleting the browser profile is unnecessary."
-                    : response.statusCode() == 403
-                    ? "\n   Access was forbidden; this alone does not mean the tokens expired."
-                        + "\n   Re-run with --verbose to inspect response metadata."
-                        + "\n   Check workspace access policies and any VPN/proxy requirements."
+                        + "\n   Refresh with: slack-notifier login --headless"
+                        + "\n   If that fails, run slack-notifier login and finish signing in."
+                    : response.statusCode() == 401 || response.statusCode() == 403
+                    ? "\n   Slack refused the browser session; its cookies may have expired."
+                        + "\n   Refresh with: slack-notifier login --headless"
+                        + "\n   If that fails, run slack-notifier login."
+                        + "\n   Use --verbose for metadata; also check workspace/VPN/proxy access policies."
                     : ""));
       }
 
@@ -172,6 +179,11 @@ public final class SlackClient implements SlackApi {
 
   public JsonNode authTest() throws IOException, InterruptedException {
     return request("auth.test", Map.of());
+  }
+
+  private String cookieHeader() {
+    return "d=" + encodeURIComponent(credentials.xoxd())
+        + (credentials.dbd() == null ? "" : "; dbd=" + credentials.dbd());
   }
 
   private void pause(long millis) throws InterruptedException {

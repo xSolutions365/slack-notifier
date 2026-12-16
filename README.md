@@ -110,6 +110,12 @@ The profile persists, so **only the first run needs interaction**. After that,
 `slack-notifier login --headless` refreshes the tokens with no window and no
 prompt — useful on a schedule, since browser tokens expire with the web session.
 
+Login also captures the browser's User-Agent and, when present, the workspace's
+`dbd` cookie. That cookie can expire much sooner than the main Slack session.
+Use `slack-notifier login --headless` to capture a fresh session when prompted;
+if Slack needs interaction, run `slack-notifier login` without `--headless`.
+API calls still run directly in Java, without launching a browser.
+
 ### Troubleshooting
 
 Add `-v` or `--verbose` before or after a command:
@@ -122,6 +128,7 @@ slack-notifier whoami --json --verbose
 
 Diagnostics go to stderr, leaving stdout and JSON output unchanged. They include
 elapsed time, browser connection/capture stages, credential presence (not values),
+whether a `dbd` cookie was captured and its expiry recorded,
 the API host and method, HTTP status, response format, a bounded Slack error
 identifier, Slack request ID when available, and retry delays. Tokens, cookies,
 message contents, raw response bodies and raw exception details are not included
@@ -136,13 +143,13 @@ are satisfied. Failed validation does not replace existing stored credentials.
 Do not delete the browser profile just to investigate a 403.
 
 If Slack reports **`dbsc_cookie_invalid`**, it has rejected the device-bound
-session cookies. The current client copies only the `xoxc` token and `d` cookie;
-the session may also require a fresh `dbd` cookie and the browser's User-Agent,
-which this client does not yet capture.
-[Upstream fixed a matching HTTP 403](https://github.com/shaharia-lab/slackcli/pull/559)
-by preserving `dbd`, without moving API requests into a running browser.
-That fix has not yet been implemented or verified in this CLI. Deleting the
-browser profile is unnecessary.
+session cookies. Run `slack-notifier login --headless` to refresh them. This
+captures `d`, a matching `dbd` cookie when present, and the browser's User-Agent,
+following [the upstream fix](https://github.com/shaharia-lab/slackcli/pull/559).
+If a headless refresh fails, sign in interactively. Deleting the browser profile
+is unnecessary. A locally recorded `dbd` expiry prevents requests from being
+sent with that expired cookie. The CLI does not refresh automatically or retry
+a message after an authentication rejection.
 
 ### Send
 
@@ -249,27 +256,36 @@ truth.
 
 ## How the login works
 
-Slack's web client authenticates with a pair of credentials: an `xoxc-…` API
-token sent in request bodies, and an `xoxd-…` value in the `d` cookie. The
-cookie is **HttpOnly**, so page JavaScript cannot read it — the only way to get
-it is from the browser's own cookie store, which is why this drives a real
-browser over the Chrome DevTools Protocol rather than injecting a script.
+Slack's web client authenticates with an `xoxc-…` API token sent in request
+bodies and an `xoxd-…` value in the `d` cookie. Some sessions also require the
+short-lived `dbd` cookie. The `d` cookie is **HttpOnly**, so page JavaScript
+cannot read it. Capture reads the browser's own cookie store over the Chrome
+DevTools Protocol rather than injecting a script to access cookies.
 
 Those credentials are not bearer tokens, so requests go to your workspace host
 rather than `slack.com/api`:
 
 ```
 POST <workspace_url>/api/chat.postMessage
-Cookie: d=<urlencoded xoxd>
+Cookie: d=<urlencoded xoxd>; dbd=<captured cookie, when present>
+User-Agent: <the signed-in browser's User-Agent>
+Origin: https://app.slack.com
 body:   token=<xoxc>&channel=<id>&text=<message>
 ```
+
+The `dbd` value is preserved as captured, without decoding or double-encoding.
+Capture checks its domain, API path, first-party partition and expiry before
+associating it with a workspace; conflicting values fail explicitly rather than
+choosing one arbitrarily. Credentials are only sent to a validated workspace
+origin, without redirects to other hosts. Chrome receives a graceful close
+request and time to flush the profile before process termination is considered.
 
 Requires Chrome, Edge, Chromium or Brave. Nothing is downloaded and no browser
 is installed — it drives the one you already have.
 
 ## Security notes
 
-- **Token values are never printed or logged**, by any command.
+- **Token and cookie values are never printed or logged**, by any command.
 - Credentials live in `~/.config/slack-notifier/config.json` (mode `0600`); the
   browser profile is `0700`.
 - The browser runs against **its own profile** in

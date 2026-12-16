@@ -25,13 +25,18 @@ class ConfigStoreTest {
             "Acme Corp",
             "T111",
             "U111",
-            new StoredCredentials("xoxc-one", "xoxd-one"),
+            new StoredCredentials("xoxc-one", "xoxd-one", "device%2Fopaque", 4_000_000_000L,
+                "TestBrowser/1"),
             Map.of("alerts", "C123"));
 
     store.write(config);
 
     assertEquals("Acme Corp", store.read().getWorkspaceName());
     assertEquals("C123", store.read().getChannelCache().get("alerts"));
+    assertEquals("device%2Fopaque", store.read().getCredentials().dbd());
+    assertEquals(4_000_000_000L, store.read().getCredentials().dbdExpiresAt());
+    assertEquals("TestBrowser/1", store.read().getCredentials().userAgent());
+    assertFalse(store.read().getCredentials().toString().contains("device%2Fopaque"));
     assertTrue(Files.readString(store.configPath()).contains("\"workspace_url\""));
     assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(store.configDir())));
     assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(store.configPath())));
@@ -51,6 +56,9 @@ class ConfigStoreTest {
 
     Files.writeString(
         store.configPath(), "{\"credentials\":{\"xoxc\":\"xoxc-one\",\"xoxd\":\"xoxd-one\"}}");
+    assertNull(store.read());
+    Files.writeString(store.configPath(),
+        "{\"credentials\":{\"xoxc\":\"xoxc-one\",\"xoxd\":\"xoxd-one\",\"user_agent\":\"TestBrowser/1\"}}");
     assertTrue(store.read().getChannelCache().isEmpty());
   }
 
@@ -70,7 +78,7 @@ class ConfigStoreTest {
             "Acme Corp",
             "T111",
             null,
-            new StoredCredentials("xoxc-one", "xoxd-one"),
+            new StoredCredentials("xoxc-one", "xoxd-one", null, null, "TestBrowser/1"),
             Map.of()));
     Files.createDirectories(store.browserProfileDir());
     Files.writeString(store.browserProfileDir().resolve("profile"), "session");
