@@ -1,43 +1,70 @@
 ---
 name: slack-notifier
-description: Post a message or notification to a named Slack channel from the command line with the slack-notifier CLI. Use when asked to send or post something to Slack, notify or message a channel such as #alerts or #general, announce or share a result with a team, alert someone in Slack, ping a channel when a job finishes, or pipe build, test or deploy output into Slack. Also covers signing in to Slack (login), checking which Slack account is in use (whoami), and signing out (logout).
+description: Post a message or notification to a named Slack channel with the slack-notifier CLI. Use when asked to send or post to Slack, notify #alerts or #general, announce a result, alert a team, or pipe build, test or deploy output into Slack. Also use for login, whoami, logout, troubleshooting authentication or HTTP 403 failures, expired dbd cookies, dbsc_cookie_invalid, and gathering safe verbose diagnostics without duplicate posts or credential disclosure.
 ---
 
 # slack-notifier
 
-A Java command-line application that posts a message to a Slack channel.
-Requires Java 21 or later. Exit code is `0` on success and `1` on failure.
+Require Java 21 or later. Treat exit `0` as success and exit `1` as failure.
 
 ## Always confirm before posting
 
-A Slack post is immediately visible to everyone in the channel and awkward to
-retract. Before the first send of a task, show the user:
+Before the first send of a task, show the user:
 
 - the channel, exactly as it will be passed
 - the full message text, verbatim
 
-Then wait for an explicit go-ahead. **Do not skip this when running
-unattended** — unattended is precisely when a wrong channel goes unnoticed.
-Once the user has approved a run, further sends to that same channel in the
-same task need no new approval.
+Wait for explicit approval, even unattended. Further sends in that approved
+run to the same channel need no new approval; failed sends must not be rerun.
 
 ## Preflight
 
-Run this first. It costs one API call and distinguishes every failure mode:
+Run this read-only check first; local credential problems can fail before HTTP:
 
 ```bash
-slack-notifier whoami --json
+slack-notifier whoami --json --verbose
 ```
 
 | Result | Meaning | Do this |
 | --- | --- | --- |
-| exit `0`, JSON on stdout | Signed in | Proceed |
+| exit `0`, JSON on stdout | Verified | Check the expected account/workspace before proceeding |
 | `command not found` | Not installed | See *If the command is missing* |
-| `Not signed in` | No stored credentials | Ask the user to run `slack-notifier login` |
-| `invalid_auth` / `token_expired` | Browser session ended | Ask the user to run `slack-notifier login` |
+| `Not signed in` | No usable credentials; config may be absent, malformed or incompatible | Ask for interactive login; never dump or edit config |
+| `dbd_cookie_expired` | Local cookie expiry; no request sent | Follow bounded session recovery below |
+| `dbsc_cookie_invalid` | Slack rejected device-bound cookies | Follow bounded session recovery below |
+| `invalid_auth`, `token_expired`, `token_revoked`, `not_authed` | Slack refused credentials | Follow bounded session recovery below |
+| `account_inactive` | Deactivated account | Ask the user/workspace administrator to restore access; do not loop login |
+| HTTP `401`/`403` | Session or access-policy refusal, not proof of expiry | Inspect response format/request ID; follow recovery once, then check browser access and VPN/proxy policies |
+| Network error, HTTP `5xx`, unreadable response | Connectivity, server or response failure | Check connectivity/Slack availability and access requirements; do not assume expiry |
 
-`slack-notifier login` opens a real browser window and needs a human to sign
-in. Never run it unattended — ask the user to run it and report back.
+Failures exit `1`, leave stdout empty, and put errors/verbose metadata on stderr;
+do not parse failure stdout as JSON. Read `slack-notifier help whoami --json`
+for `errors` entries and their `fix` instructions.
+
+## Bounded session recovery
+
+If session refresh is authorized, run this sequence **at most once**:
+
+```bash
+slack-notifier login --headless --verbose
+slack-notifier whoami --json --verbose
+```
+
+Only verify after login succeeds. Preserve a known workspace with `--workspace`.
+Headless login reuses the dedicated signed-in browser profile; it cannot finish
+interactive sign-in or MFA. If it fails, ask the user to run
+`slack-notifier login --verbose` interactively; never launch it unattended.
+If verification still fails, stop and investigate; do not loop or silently switch workspaces.
+Login recaptures `d`, any matching `dbd` cookie and the actual browser User-Agent;
+failed validation does not replace stored credentials. API calls remain browser-free.
+Do not delete the browser profile or run logout as troubleshooting.
+
+Use the same executable throughout: a source build does not update an installed
+jar. If `--verbose` is unrecognized, inspect its help and request an upgrade.
+Use only reviewed metadata as evidence: elapsed time, capture stage, credential
+presence, API host/method, HTTP status, JSON vs HTML, bounded error code, request
+ID and retry delay. Hosts/IDs can identify an organisation or request. Never
+collect raw responses, CDP frames, tokens, cookies, config contents or message bodies.
 
 ## Sending
 
@@ -45,43 +72,40 @@ in. Never run it unattended — ask the user to run it and report back.
 slack-notifier send --channel "#alerts" --message "Deploy finished" --json
 ```
 
-Always pass `--json`. On success stdout carries one object with the resolved
-`channel`, the `ts`, and a `permalink` worth quoting back to the user. On
-failure nothing goes to stdout and the exit code is `1`.
+Always pass `--json`; quote the successful result's `channel`, `ts` and `permalink` back to the user.
 
 - Quote any channel starting with `#`, or the shell treats it as a comment.
-- `--channel` also accepts a bare name, a channel ID, or a Slack archive link.
-  Prefer an ID when the user gives one; it skips name resolution entirely.
-- Omit `--message` to read the message body from stdin, which is how to get
-  command output into a channel:
+- Accept a bare name, channel ID or Slack archive link with `--channel`;
+  prefer a provided ID to skip name resolution.
+- Omit `--message` to read stdin:
 
 ```bash
-./run-build.sh 2>&1 | tail -20 | slack-notifier send -c "#alerts"
+./run-build.sh 2>&1 | tail -20 | slack-notifier send -c "#alerts" --json
 ```
 
-Keep messages short. For long output, send a summary plus a link rather than
-pasting hundreds of lines into a channel.
+Keep messages short; summarize long output with a link instead of pasting it.
 
 ## Never retry a failed send
 
 If a send fails with a server or network error, the message may still have been
 posted. Re-running risks double-posting. Report the failure to the user
-instead. The CLI follows the same rule internally and deliberately does not
-retry writes.
+instead. Never rerun it just to add verbosity; diagnose with
+`slack-notifier whoami --json --verbose`. A successful refresh does not authorize
+resending. The CLI does not retry writes on network/server errors; it only
+retries HTTP `429`, where Slack explicitly rejected the request.
 
 ## Everything else
 
-The CLI documents itself, including every option, the exact JSON shape, and
-each error paired with its fix. Read that rather than guessing:
+Read the CLI's options, JSON shapes and known errors/fixes rather than guessing:
 
 ```bash
 slack-notifier help --json        # the whole CLI as data
-slack-notifier help send --json   # one command as data
 slack-notifier send --help        # the same, human-readable
 ```
 
 When a command fails with a Slack error code, look it up in the `errors` array
-for that command — each entry carries a `fix`.
+for that command — each entry carries a `fix`. For unresolved bugs needing a
+source change, use the repository's `slack-notifier-upstream` maintenance skill.
 
 ## If the command is missing
 
@@ -107,9 +131,7 @@ repository README for checksum verification alternatives and building from sourc
 
 ## Notes
 
-- Never print, echo, or cat the stored credentials in
-  `~/.config/slack-notifier`. No command ever needs to, and no command prints
-  token values.
+- Never print stored credentials in `~/.config/slack-notifier` (or `SLACK_NOTIFIER_CONFIG_DIR`).
 - On Enterprise Grid, resolving a channel by *name* only finds channels the
   signed-in account is a member of. If a name is not found, ask for the channel
   ID. See `slack-notifier help send` for detail.

@@ -1,12 +1,17 @@
 package io.github.slacknotifier.slack;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.slacknotifier.Diagnostics;
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintWriter;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -20,7 +25,8 @@ import org.junit.jupiter.api.Test;
 class SlackClientTest {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final StoredCredentials CREDENTIALS =
-      new StoredCredentials("xoxc-token", "xoxd-value/with=padding");
+      new StoredCredentials("xoxc-token", "xoxd-value/with=padding",
+          "device%2Fvalue=+opaque", null, "Mozilla/5.0 TestBrowser/1.0");
 
   @Test
   void postsToWorkspaceWithSessionCredentials() throws Exception {
@@ -41,7 +47,10 @@ class SlackClientTest {
 
     assertEquals("https://acme.slack.com/api/auth.test", uris.getFirst().toString());
     assertEquals("xoxc-token", forms.getFirst().get("token"));
-    assertEquals("d=xoxd-value%2Fwith%3Dpadding", headers.getFirst().get("Cookie"));
+    assertEquals("d=xoxd-value%2Fwith%3Dpadding; dbd=device%2Fvalue=+opaque",
+        headers.getFirst().get("Cookie"));
+    assertEquals("Mozilla/5.0 TestBrowser/1.0", headers.getFirst().get("User-Agent"));
+    assertEquals("https://app.slack.com", headers.getFirst().get("Origin"));
     assertEquals("alice", result.path("user").asText());
   }
 
@@ -53,7 +62,10 @@ class SlackClientTest {
         "/api/chat.postMessage",
         exchange -> {
           calls.incrementAndGet();
-          assertEquals("d=xoxd-value%2Fwith%3Dpadding", exchange.getRequestHeaders().getFirst("Cookie"));
+          assertEquals("d=xoxd-value%2Fwith%3Dpadding; dbd=device%2Fvalue=+opaque",
+              exchange.getRequestHeaders().getFirst("Cookie"));
+          assertEquals(CREDENTIALS.userAgent(), exchange.getRequestHeaders().getFirst("User-Agent"));
+          assertEquals("https://app.slack.com", exchange.getRequestHeaders().getFirst("Origin"));
           assertTrue(
               exchange.getRequestHeaders().getFirst("Content-Type").startsWith("application/x-www-form-urlencoded"));
           String form = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
@@ -87,6 +99,11 @@ class SlackClientTest {
         () -> new SlackClient("http://acme.slack.com", CREDENTIALS));
     assertThrows(IllegalArgumentException.class,
         () -> new SlackClient("https://slack.com.example.org", CREDENTIALS));
+    for (String url : List.of("https://app.slack.com", "https://slack.com",
+        "https://acme.slack.com:443", "https://acme.slack.com/api",
+        "https://acme.slack.com?redirect=elsewhere", "https://acme.slack.com#fragment")) {
+      assertThrows(IllegalArgumentException.class, () -> new SlackClient(url, CREDENTIALS), url);
+    }
   }
 
   @Test
@@ -115,6 +132,19 @@ class SlackClientTest {
     SlackAuthException error = assertThrows(SlackAuthException.class, client::authTest);
     assertEquals("token_expired", error.getCode());
     assertTrue(error.getMessage().contains("slack-notifier login"));
+  }
+
+  @Test
+  void inactiveAccountRequiresRestoringAccessRatherThanRefreshing() {
+    SlackClient client =
+        client(
+            (uri, form, headers) -> ok("{\"ok\":false,\"error\":\"account_inactive\"}"),
+            ignored -> fail("An inactive account must not be retried"));
+
+    SlackAuthException error = assertThrows(SlackAuthException.class, client::authTest);
+    assertTrue(error.getMessage().contains("workspace administrator"));
+    assertTrue(error.getMessage().contains("restore access"));
+    assertFalse(error.getMessage().contains("slack-notifier login"));
   }
 
   @Test
@@ -186,6 +216,140 @@ class SlackClientTest {
 
     SlackApiException error = assertThrows(SlackApiException.class, client::authTest);
     assertEquals("channel_not_found", error.getCode());
+  }
+
+  @Test
+  void forbiddenResponseReportsSafeMetadataWithoutRetryingOrExposingSecrets() {
+    ByteArrayOutputStream log = new ByteArrayOutputStream();
+    AtomicInteger calls = new AtomicInteger();
+    SlackClient client = new SlackClient("https://acme.slack.com", CREDENTIALS,
+        (uri, form, headers) -> {
+          calls.incrementAndGet();
+          return new SlackHttpResponse(403, Map.of(
+              "Content-Type", List.of("text/html; charset=utf-8"),
+              "X-Slack-Req-Id", List.of("12345678-abcd"),
+              "Set-Cookie", List.of("d=xoxd-secret")),
+              "<html>xoxc-secret xoxd-secret</html>");
+        }, ignored -> fail("403 must not be retried"),
+        new Diagnostics(true, new PrintWriter(log)));
+
+    IOException error = assertThrows(IOException.class, client::authTest);
+    assertTrue(error.getMessage().contains("HTTP 403"));
+    assertTrue(error.getMessage().contains("--verbose"));
+    assertTrue(error.getMessage().contains("VPN/proxy"));
+    assertEquals(1, calls.get());
+    String output = log.toString();
+    assertTrue(output.contains("POST acme.slack.com/api/auth.test"));
+    assertTrue(output.contains("HTTP 403; response=HTML; Slack request ID=12345678-abcd"));
+    assertFalse(output.contains("xoxc-"));
+    assertFalse(output.contains("xoxd-"));
+    assertFalse(output.contains(CREDENTIALS.dbd()));
+    assertFalse(output.contains(CREDENTIALS.userAgent()));
+    assertFalse(output.contains("Set-Cookie"));
+    assertFalse(output.contains("<html>"));
+  }
+
+  @Test
+  void diagnosticsReportRetriesButOmitPayloadsAndUntrustedHeaders() throws Exception {
+    ByteArrayOutputStream log = new ByteArrayOutputStream();
+    AtomicInteger calls = new AtomicInteger();
+    SlackClient client = new SlackClient("https://acme.slack.com", CREDENTIALS,
+        (uri, form, headers) -> calls.incrementAndGet() == 1
+            ? new SlackHttpResponse(429, Map.of("Retry-After", List.of("1")), "")
+            : new SlackHttpResponse(200, Map.of(
+                "Content-Type", List.of("application/json"),
+                "X-Slack-Req-Id", List.of("xoxc-secret\ninjected")),
+                "{\"ok\":true,\"text\":\"private message\"}"),
+        ignored -> {}, new Diagnostics(true, new PrintWriter(log)));
+    assertTrue(client.postMessage("C123", "private message").path("ok").asBoolean());
+    String output = log.toString();
+    assertTrue(output.contains("Retrying after 1000ms"));
+    assertTrue(output.contains("attempt 2/4"));
+    assertTrue(output.contains("response=JSON; Slack request ID=unavailable"));
+    assertTrue(output.contains("Slack API result: ok"));
+    assertFalse(output.contains("private message"));
+    assertFalse(output.contains("C123"));
+    assertFalse(output.contains("xoxc-"));
+    assertFalse(output.contains("xoxd-"));
+    assertFalse(output.contains(CREDENTIALS.dbd()));
+    assertFalse(output.contains("injected"));
+  }
+
+  @Test
+  void diagnosticsAreSilentUnlessEnabled() throws Exception {
+    ByteArrayOutputStream log = new ByteArrayOutputStream();
+    SlackClient client = new SlackClient("https://acme.slack.com", CREDENTIALS,
+        (uri, form, headers) -> ok("{\"ok\":true}"), ignored -> {},
+        new Diagnostics(false, new PrintWriter(log)));
+    client.authTest();
+    assertEquals("", log.toString());
+  }
+
+  @Test
+  void identifiesDeviceBoundCookieRejectionAndMissingCaptureSupport() {
+    ByteArrayOutputStream log = new ByteArrayOutputStream();
+    SlackClient client = new SlackClient("https://acme.slack.com", CREDENTIALS,
+        (uri, form, headers) -> new SlackHttpResponse(403,
+            Map.of("Content-Type", List.of("application/json")),
+            "{\"ok\":false,\"error\":\"dbsc_cookie_invalid\",\"detail\":\"xoxd-secret\"}"),
+        ignored -> fail("Device-bound cookie rejection must not be retried"),
+        new Diagnostics(true, new PrintWriter(log)));
+    IOException error = assertThrows(IOException.class, client::authTest);
+    assertTrue(error.getMessage().contains("dbsc_cookie_invalid"));
+    assertTrue(error.getMessage().contains("slack-notifier login --headless"));
+    assertTrue(log.toString().contains("Slack API error: dbsc_cookie_invalid"));
+    assertFalse(log.toString().contains("xoxd-secret"));
+  }
+
+  @Test
+  void omitsUnsafeErrorIdentifiersOnHttpFailures() {
+    ByteArrayOutputStream log = new ByteArrayOutputStream();
+    SlackClient client = new SlackClient("https://acme.slack.com", CREDENTIALS,
+        (uri, form, headers) -> new SlackHttpResponse(403, Map.of(),
+            "{\"error\":\"xoxc-secret\\ninjected\"}"),
+        ignored -> fail("403 must not be retried"),
+        new Diagnostics(true, new PrintWriter(log)));
+    IOException error = assertThrows(IOException.class, client::authTest);
+    assertFalse(error.getMessage().contains("xoxc-"));
+    assertFalse(log.toString().contains("xoxc-"));
+    assertFalse(log.toString().contains("injected"));
+  }
+
+  @Test
+  void supportsWorkspacesWithoutDbdAndRefusesExpiredCookiesBeforeSending() throws Exception {
+    StoredCredentials withoutDbd = new StoredCredentials("xoxc-test", "xoxd-test",
+        null, null, "TestBrowser/1");
+    SlackClient noDbd = new SlackClient("https://acme.slack.com", withoutDbd,
+        (uri, form, headers) -> {
+          assertEquals("d=xoxd-test", headers.get("Cookie"));
+          return ok("{\"ok\":true}");
+        }, ignored -> {});
+    noDbd.authTest();
+
+    StoredCredentials expired = new StoredCredentials("xoxc-test", "xoxd-test",
+        "device-secret", 1L, "TestBrowser/1");
+    SlackClient expiredClient = new SlackClient("https://acme.slack.com", expired,
+        (uri, form, headers) -> fail("Expired credentials must not be sent"), ignored -> {});
+    SlackAuthException error = assertThrows(SlackAuthException.class, expiredClient::authTest);
+    assertEquals("dbd_cookie_expired", error.getCode());
+    assertTrue(error.getMessage().contains("login --headless"));
+    assertFalse(error.getMessage().contains("device-secret"));
+  }
+
+  @Test
+  void rejectsHeaderInjectionInsteadOfInventingBrowserCredentials() {
+    for (String agent : List.of("", " ", "Browser\r\nCookie: stolen", "Browser\u007f",
+        "Browser\u00e9", "a".repeat(1025))) {
+      assertThrows(IllegalArgumentException.class, () ->
+          new StoredCredentials("xoxc-test", "xoxd-test", null, null, agent));
+    }
+    assertThrows(IllegalArgumentException.class, () ->
+        new StoredCredentials("xoxc-test", "xoxd-test", null, null, null));
+    for (String cookie : List.of("", "bad;cookie", "bad,cookie", "bad cookie", "bad\r\ncookie",
+        "\"quoted\"", "bad\\cookie")) {
+      assertThrows(IllegalArgumentException.class, () ->
+          new StoredCredentials("xoxc-test", "xoxd-test", cookie, null, "TestBrowser/1"));
+    }
   }
 
   private static SlackClient client(SlackHttpTransport transport, SlackSleeper sleeper) {

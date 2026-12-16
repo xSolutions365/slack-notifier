@@ -6,13 +6,16 @@ public final class SlackAuthException extends RuntimeException {
 
   public SlackAuthException(String code) {
     super(
-        "Slack rejected the stored credentials ("
+        "The stored browser session is no longer usable ("
             + code
             + ").\n"
             + "   "
             + meaningOf(code)
             + "\n"
-            + "   To fix: slack-notifier login");
+            + ("account_inactive".equals(code)
+                ? "   Ask the user or workspace administrator to restore access; do not keep refreshing the session."
+                : "   If session refresh is authorized, run once: slack-notifier login --headless\n"
+                    + "   If that fails, ask the user to run slack-notifier login and finish signing in."));
     this.code = code;
   }
 
@@ -26,6 +29,8 @@ public final class SlackAuthException extends RuntimeException {
       case "token_revoked" -> "The token was revoked by you or a workspace admin.";
       case "account_inactive" -> "The account these tokens belong to is deactivated.";
       case "not_authed" -> "No credentials reached Slack.";
+      case "dbd_cookie_expired" -> "The captured dbd cookie has expired; no request was sent.";
+      case "dbsc_cookie_invalid" -> "Slack rejected the device-bound session cookies.";
       default -> "The token was not accepted.";
     };
   }

@@ -37,6 +37,11 @@ public final class CdpClient implements AutoCloseable, WebSocket.Listener {
     }
 
     public JsonNode call(String method, Map<String, ?> params, String sessionId) throws Exception {
+        return call(method, params, sessionId, Duration.ofSeconds(30));
+    }
+
+    public JsonNode call(String method, Map<String, ?> params, String sessionId, Duration timeout)
+        throws Exception {
         int id = nextId.incrementAndGet();
         ObjectNode message = JSON.createObjectNode().put("id", id).put("method", method);
         message.set("params", JSON.valueToTree(params));
@@ -44,8 +49,9 @@ public final class CdpClient implements AutoCloseable, WebSocket.Listener {
         CompletableFuture<JsonNode> result = new CompletableFuture<>();
         pending.put(id, result);
         try {
-            socket.sendText(JSON.writeValueAsString(message), true).get(15, TimeUnit.SECONDS);
-            return result.get(30, TimeUnit.SECONDS);
+            socket.sendText(JSON.writeValueAsString(message), true)
+                .get(Math.min(15_000, timeout.toMillis()), TimeUnit.MILLISECONDS);
+            return result.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof Exception exception) throw exception;

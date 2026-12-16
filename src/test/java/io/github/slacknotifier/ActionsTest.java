@@ -26,7 +26,7 @@ class ActionsTest {
     @Test void sendResolvesAndCachesChannelAndReadsPipedMessage() throws Exception {
         ConfigStore store = new ConfigStore(temp);
         store.write(new StoredConfig("https://acme.slack.com", "Acme", "T1", "U1",
-            new StoredCredentials("xoxc-test", "xoxd-test"), Map.of()));
+            new StoredCredentials("xoxc-test", "xoxd-test", null, null, "TestBrowser/1"), Map.of()));
         List<String> calls = new ArrayList<>();
         SlackApi client = (method, params) -> {
             calls.add(method);
@@ -57,7 +57,7 @@ class ActionsTest {
     @Test void messageFlagPreservesWhitespaceAndChannelIdsSkipLookup() throws Exception {
         ConfigStore store = new ConfigStore(temp);
         store.write(new StoredConfig("https://acme.slack.com", "Acme", "T1", "U1",
-            new StoredCredentials("xoxc-test", "xoxd-test"), Map.of()));
+            new StoredCredentials("xoxc-test", "xoxd-test", null, null, "TestBrowser/1"), Map.of()));
         SlackApi client = (method, params) -> {
             assertEquals("chat.postMessage", method);
             assertEquals("  quoted message  ", params.get("text"));

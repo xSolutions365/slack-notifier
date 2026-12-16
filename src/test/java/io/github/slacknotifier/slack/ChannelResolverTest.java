@@ -107,7 +107,7 @@ class ChannelResolverTest {
         "Acme Corp",
         "T111",
         null,
-        new StoredCredentials("xoxc-one", "xoxd-one"),
+        new StoredCredentials("xoxc-one", "xoxd-one", null, null, "TestBrowser/1"),
         Map.of());
   }
 
