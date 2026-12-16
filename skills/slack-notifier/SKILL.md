@@ -115,11 +115,14 @@ Follow [references/install-update.md](references/install-update.md) exactly. It:
 - stages and checksum-verifies the latest release before replacing the jar,
   keeping `slack-notifier.jar.previous` for rollback;
 - leaves stored credentials and the browser profile untouched;
-- verifies read-only with `slack-notifier whoami --json --verbose`, never a test send;
+- verifies the update with `help --json`, then checks sign-in read-only with
+  `slack-notifier whoami --json --verbose`, never a test send;
 - updates the installed skill copy separately.
 
-Pause scheduled jobs and let running commands finish first. `Not signed in`
-right after an update usually needs one session recapture; see the reference.
+Do not assume the user is still signed in: they may be updating because login
+failed, or after `logout`. A whoami failure never blocks the update. Pause
+scheduled jobs and let running commands finish first, then follow the
+reference's sign-in steps.
 
 ## Notes
 

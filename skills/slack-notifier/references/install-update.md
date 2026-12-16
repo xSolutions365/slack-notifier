@@ -2,11 +2,19 @@
 
 ## Contents
 
+- Before you start
 - Install or update the jar
 - Launcher (first install only)
-- Verify
+- Verify and sign in
 - Roll back
 - Update the agent skill
+
+## Before you start
+
+Do not assume the user is signed in. They are often updating *because* login
+or sending is failing, or they may have run `logout`. Optionally record the
+current state with `slack-notifier whoami --json --verbose` (read-only); a
+failure, `Not signed in`, or a missing command is not a reason to stop.
 
 ## Install or update the jar
 
@@ -60,7 +68,7 @@ at `~/.local/share/slack-notifier/slack-notifier.jar` pick up updates without
 changes. An executable elsewhere (another path or a source build) is not
 updated by this script.
 
-## Verify
+## Verify and sign in
 
 Read-only; never send a test message to verify an update.
 
@@ -71,12 +79,32 @@ slack-notifier help --json
 slack-notifier whoami --json --verbose
 ```
 
-`help --json` must succeed through the same command agents use. On a whoami
-failure, follow the skill's preflight table and bounded session recovery. A new
-release can require credentials it did not previously store, so `Not signed in`
-straight after an update usually means the session must be recaptured: if
-authorized, run `slack-notifier login --headless --verbose` once, then whoami
-again; otherwise ask the user to run `slack-notifier login --verbose`.
+`help --json` must succeed through the same command agents use; that proves the
+update. `whoami` then shows whether the user is signed in. Treat any failure as
+the starting point, not as an update failure:
+
+| whoami result | Do this |
+| --- | --- |
+| exit `0` | Confirm the expected workspace and account; done |
+| `account_inactive` | Stop; the user or an administrator must restore access |
+| Network error, HTTP `5xx` | Stop and report; signing in will not help |
+| `Not signed in`, `dbd_cookie_expired`, `dbsc_cookie_invalid`, `invalid_auth`, `token_expired`, `token_revoked`, `not_authed`, HTTP `401`/`403` | Sign in as below |
+
+Sign in, at most once each:
+
+1. **Headless, only if a browser profile exists and refresh is authorized.**
+   Check presence only: `test -d "$HOME/.config/slack-notifier/browser-profile"`
+   (or under `SLACK_NOTIFIER_CONFIG_DIR`). `logout` removes the profile, so after
+   a logout skip straight to step 2. Otherwise run
+   `slack-notifier login --headless --timeout 60 --verbose`, then whoami again.
+   A signed-out profile cannot finish headlessly; the short timeout stops it
+   waiting five minutes for a sign-in that will not happen.
+2. **Interactive, by the user.** Ask them to run `slack-notifier login --verbose`
+   (add `--workspace <name>` if they use several) and finish signing in in the
+   browser window, then run whoami again. Never launch it unattended.
+
+If whoami still fails after that, stop and report the error and verbose
+metadata; do not loop, log out, or delete the browser profile.
 
 ## Roll back
 

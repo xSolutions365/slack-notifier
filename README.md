@@ -118,16 +118,25 @@ over; do not log out or delete them to update. Aliases, functions and the
 launcher above already point at this jar. A copy installed elsewhere, or a
 source build, is not updated by this.
 
-Verify without sending a message:
+Verify the update without sending a message:
 
 ```bash
 slack-notifier help --json
 slack-notifier whoami --json --verbose
 ```
 
-A release can require session data that older versions did not store. If
-`whoami` reports `Not signed in` straight after an update, run
-`slack-notifier login --headless` once; if that fails, run `slack-notifier login`.
+`help --json` confirms the new jar runs. Do not assume you are still signed in:
+you may be updating because login was failing, or after `logout`. If `whoami`
+reports `Not signed in` or a session error such as `dbsc_cookie_invalid` or
+HTTP 403, sign in again:
+
+- If the browser profile still exists (you have not run `logout`), try
+  `slack-notifier login --headless --timeout 60` once.
+- Otherwise, or if that fails, run `slack-notifier login` and finish signing in
+  in the browser window.
+
+Then run `whoami` again. `account_inactive` or a network error will not be
+fixed by signing in.
 
 To roll back, rename `slack-notifier.jar.previous` back to `slack-notifier.jar`,
 and log in again if the newer version saved credentials the older one cannot
