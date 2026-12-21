@@ -43,12 +43,17 @@ for `errors` entries and their `fix` instructions.
 
 ## Bounded session recovery
 
-If session refresh is authorized, run this sequence **at most once**:
+When the preflight reports `dbd_cookie_expired`, `dbsc_cookie_invalid`, `invalid_auth`,
+`token_expired`, `token_revoked`, `not_authed` or HTTP `401`/`403`, run this sequence
+**automatically, without asking, at most once per task**:
 
 ```bash
 slack-notifier login --headless --verbose
 slack-notifier whoami --json --verbose
 ```
+
+This refresh is pre-authorized: it reuses the signed-in browser profile, opens no window
+and posts nothing. It never replaces confirmation before sending.
 
 Only verify after login succeeds. Preserve a known workspace with `--workspace`.
 Headless login reuses the dedicated signed-in browser profile; it cannot finish

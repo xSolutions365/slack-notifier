@@ -98,6 +98,7 @@ class SkillContractTest {
         assertTrue(skill.contains("slack-notifier whoami --json --verbose"));
         assertTrue(skill.contains("slack-notifier login --headless --verbose"));
         assertTrue(skill.contains("at most once"));
+        assertTrue(skill.contains("automatically, without asking"));
         assertTrue(skill.contains("If verification still fails, stop"));
         assertTrue(skill.contains("Do not delete the browser profile or run logout"));
         assertTrue(skill.contains("A successful refresh does not authorize"));
