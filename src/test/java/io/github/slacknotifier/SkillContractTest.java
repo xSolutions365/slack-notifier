@@ -98,7 +98,8 @@ class SkillContractTest {
         assertTrue(skill.contains("slack-notifier whoami --json --verbose"));
         assertTrue(skill.contains("slack-notifier login --headless --verbose"));
         assertTrue(skill.contains("at most once"));
-        assertTrue(skill.contains("automatically, without asking"));
+        assertTrue(skill.contains("For `dbd_cookie_expired` (local cookie expiry; no request was sent), run this sequence\n**automatically, without asking, at most once per task**"));
+        assertTrue(skill.contains("only if session refresh is authorized"));
         assertTrue(skill.contains("If verification still fails, stop"));
         assertTrue(skill.contains("Do not delete the browser profile or run logout"));
         assertTrue(skill.contains("A successful refresh does not authorize"));
